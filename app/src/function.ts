@@ -84,6 +84,7 @@ export class PersonToAlbum {
     }
     console.log(` - Added ${ids.length} assets`)
     console.log()
+    return ids
   }
 
   /**
