@@ -25,6 +25,7 @@
     "**/*.ts"
   ],
   "exclude": [
-    "**/*.test.ts"
+    "**/*.test.ts",
+    "vitest.config.ts"
   ]
 }

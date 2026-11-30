@@ -22,6 +22,7 @@ Take a copy of the [docker-compose.yml](https://github.com/alangrainger/immich-p
 services:
   immich-person-to-album:
     image: alangrainger/immich-person-to-album:latest
+    container_name: immich-person-to-album
     restart: always
     volumes:
       - ./data:/data
@@ -43,6 +44,7 @@ There are two methods for specifying the config options:
 
 1. Next to your `docker-compose.yml` file, put a copy of [config.json](https://github.com/alangrainger/immich-person-to-album/blob/main/data/config.json.example) into the mounted data directory as `config.json` (for example, `./data/config.json`).
 2. Edit the `config.json` file as required.
+3. Restart the `immich-person-to-album` container so that it reads the new config.
 
 ### ...or via Inline configuration
 
@@ -70,6 +72,32 @@ Alternatively, you can add the configuration inline in your `docker-compose.yml`
           ]
         }
 ```
+
+### Add the service to an existing Immich compose network
+
+If you already run Immich with docker compose, add this service to the same network as your Immich server instead of using the standalone compose file above. For example, if your Immich service is called `immich` and uses a network of that name:
+
+```yaml
+services:
+  immich-person-to-album:
+    image: alangrainger/immich-person-to-album:latest
+    restart: always
+    networks:
+      - immich
+    volumes:
+      - ./data:/data
+
+networks:
+  immich:
+    external: true
+```
+
+The `immich` network must already exist (for example, created by your Immich compose project). Point the `immichServer` in your config, or the `immichServer` in the inline `CONFIG`, at the Immich service on that network, for example `http://immich:2283`.
+
+### Config overrides
+
+- The `CONFIG` environment variable overrides the config file entirely, so the file is not read at all when it is set. **Do not set `CONFIG` when the UI manages the config.**
+- The config is read once, when the app is constructed at startup, so changes need a restart of the container to take effect.
 
 ### Person link options
 
