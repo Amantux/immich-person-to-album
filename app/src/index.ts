@@ -1,9 +1,11 @@
 import { PersonToAlbum } from './function'
-import { init } from '@immich/sdk'
+import { init, getAllAlbums, getAllPeople } from '@immich/sdk'
+import { AlbumResponseDto, PersonResponseDto, PeopleResponseDto } from '@immich/sdk'
 import cron from 'node-cron'
 import http from 'http'
 import path from 'path'
-import { existsSync, readFileSync, statSync } from 'fs'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs'
+import { Link, LinkConfig, Logic } from './types'
 
 let pta: PersonToAlbum
 
@@ -52,6 +54,113 @@ function serveStatic (res: http.ServerResponse, url: string) {
   res.end(content)
 }
 
+function readBody (req: http.IncomingMessage): Promise<object> {
+  return new Promise((resolve, reject) => {
+    let data = ''
+    req.on('data', chunk => { data += chunk })
+    req.on('end', () => {
+      try { resolve(data ? JSON.parse(data) : {}) } catch (e) { reject(e) }
+    })
+    req.on('error', reject)
+  })
+}
+
+async function listPeople (): Promise<PersonResponseDto[]> {
+  const people: PersonResponseDto[] = []
+  for (const user of pta.config.users) {
+    init({ baseUrl: pta.config.immichServer + '/api', apiKey: user.apiKey })
+    const result: PeopleResponseDto = await getAllPeople({ size: 100 })
+    people.push(...(result.people || []))
+  }
+  return people
+}
+
+async function listAlbums (): Promise<AlbumResponseDto[]> {
+  const albums: AlbumResponseDto[] = []
+  for (const user of pta.config.users) {
+    init({ baseUrl: pta.config.immichServer + '/api', apiKey: user.apiKey })
+    const result = await getAllAlbums({})
+    albums.push(...(result || []))
+  }
+  return albums
+}
+
+function listLinks (): Link[] {
+  const links: Link[] = []
+  if (!pta.config.users) return links
+  for (const user of pta.config.users) {
+    for (const link of user.personLinks) {
+      try {
+        links.push(pta.normaliseLink(link))
+      } catch (e) {
+        // Skip links that are not valid, they cannot be shown or updated
+      }
+    }
+  }
+  return links
+}
+
+function writeConfig () {
+  // The CONFIG env var overrides the file, so a save could never take effect: refuse it
+  if (process.env.CONFIG) throw new Error('CONFIG is set, so the config file is not used: unset CONFIG to manage links here')
+  // Write where the app reads (/data/config.json), atomically: a temp file in /data renamed over it
+  const target = pta.configFile
+  const temp = target + '.tmp-' + process.pid
+  writeFileSync(temp, JSON.stringify(pta.config, null, 2))
+  renameSync(temp, target)
+}
+
+async function saveLink (body: { albumId?: string, personIds?: string[], logic?: Logic, description?: string, excludePersonIds?: string[], noOtherPeople?: boolean, removeUnmatched?: boolean }) {
+  const link = pta.normaliseLink({
+    albumId: body.albumId as string,
+    personIds: body.personIds as string[],
+    logic: body.logic as Logic,
+    description: body.description,
+    excludePersonIds: body.excludePersonIds,
+    noOtherPeople: body.noOtherPeople,
+    removeUnmatched: body.removeUnmatched
+  })
+
+  let updated = false
+  if (pta.config.users) {
+    outerLoop:
+    for (const user of pta.config.users) {
+      for (const existing of user.personLinks) {
+        const existingIds = new Set(existing.personIds ?? (existing.personId ? [existing.personId] : []))
+        const matches = link.personIds.every(id => existingIds.has(id))
+        if (matches) {
+          existing.albumId = link.albumId
+          if (link.description !== undefined) existing.description = link.description
+          if (link.logic) existing.logic = link.logic
+          if (link.excludePersonIds.length) existing.excludePersonIds = link.excludePersonIds
+          if (link.noOtherPeople) existing.noOtherPeople = true
+          if (link.removeUnmatched) existing.removeUnmatched = true
+          updated = true
+          break outerLoop
+        }
+      }
+    }
+  }
+
+  if (!updated && pta.config.users) {
+    const user = pta.config.users.find(u => u.personLinks && u.personLinks.length) ?? pta.config.users[0]
+    if (user) {
+      user.personLinks.push({
+        albumId: link.albumId,
+        personIds: link.personIds,
+        logic: link.logic,
+        description: link.description,
+        excludePersonIds: link.excludePersonIds,
+        noOtherPeople: link.noOtherPeople,
+        removeUnmatched: link.removeUnmatched
+      })
+    }
+  }
+
+  writeConfig()
+  return { status: 'written', link }
+}
+
 async function main () {
   // Read the config from the mounted data directory at startup, not at import time
   pta = new PersonToAlbum()
@@ -70,7 +179,7 @@ async function main () {
     console.log('Make sure that URL is accessible to this container.')
     console.log('You can test this by running:')
     console.log(`docker exec immich-person-to-album sh -c "wget -qO- ${pingUrl}"`)
-    console.log('The result should be `{"res":"pong"}`')
+    console.log('The result should be `{"res":"pong"}`.')
     return
   }
 
@@ -113,11 +222,47 @@ process.on('SIGTERM', () => {
 })
 
 // Start the HTTP listener that serves the web UI and the health check, in this same process
-export const server = http.createServer((req, res) => {
+export const server = http.createServer(async (req, res) => {
   const url = (req.url || '/').split('?')[0]
   if (req.method === 'GET' && url === '/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ status: 'ok' }))
+    return
+  }
+  if (req.method === 'GET' && url === '/api/people') {
+    try {
+      const people = await listPeople()
+      sendJson(res, 200, { people })
+    } catch (e) {
+      sendJson(res, 502, { status: 'error', error: String(e) })
+    }
+    return
+  }
+  if (req.method === 'GET' && url === '/api/albums') {
+    try {
+      const albums = await listAlbums()
+      sendJson(res, 200, { albums })
+    } catch (e) {
+      sendJson(res, 502, { status: 'error', error: String(e) })
+    }
+    return
+  }
+  if (req.method === 'GET' && url === '/api/links') {
+    try {
+      sendJson(res, 200, { links: listLinks() })
+    } catch (e) {
+      sendJson(res, 502, { status: 'error', error: String(e) })
+    }
+    return
+  }
+  if (req.method === 'PUT' && url === '/api/links') {
+    try {
+      const body = await readBody(req)
+      const result = await saveLink(body)
+      sendJson(res, 200, result)
+    } catch (e) {
+      sendJson(res, 400, { status: 'error', error: String(e) })
+    }
     return
   }
   serveStatic(res, url)

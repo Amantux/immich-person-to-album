@@ -3,6 +3,7 @@ FROM node:lts-alpine AS builder
 USER node
 WORKDIR /app
 COPY --chown=node:node app/ ./
+COPY --chown=node:node static/ ./static/
 
 RUN npm ci \
     && npx tsc

@@ -117,6 +117,7 @@ describe('HTTP API', () => {
     staticDir = mkdtempSync(join(tmpdir(), 'immich-person-to-album-'))
     mkdirSync(join(staticDir, 'static'), { recursive: true })
     writeFileSync(join(staticDir, 'static', 'index.html'), '<html><body>PTA UI</body></html>')
+    writeFileSync(join(staticDir, 'static', 'app.js'), 'console.log(1)')
     process.chdir(staticDir)
     const appModule = await import('./index')
     server = appModule.server
@@ -140,6 +141,12 @@ describe('HTTP API', () => {
       const res = await request(server).get('/').expect(200)
       expect(res.headers['content-type']).toMatch(/text\/html/)
       expect(res.text).toContain('PTA UI')
+    })
+
+    it('serves the app javascript at /app.js with a 200', async () => {
+      const res = await request(server).get('/app.js').expect(200)
+      expect(res.headers['content-type']).toMatch(/text\/javascript/)
+      expect(res.text).toContain('console.log')
     })
 
     it('returns a not_found error for an unknown path', async () => {
