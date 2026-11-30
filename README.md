@@ -28,17 +28,21 @@ services:
       - ./data:/data
 ```
 
-The `immich-person-to-album` service mounts a `data` directory from the host at `/data` inside the container:
+The `volumes` entry mounts the `data` directory into the container at `/data` as a read-write directory volume, rather than bind-mounting a single `config.json` file into `/data/config.json`.
 
-- `/data` is mounted read-write **as a directory**, not as the config file itself.
-- The app reads its config from `/data/config.json`, creating it from `/data/config.json.example` when absent.
-- The UI may atomically rewrite `/data/config.json` (write a temporary file and rename it over the old one). Renaming a temporary file onto a bind-mounted file fails with `EBUSY`, so the whole `/data` directory is mounted rather than mounting just the config file.
+The app reads its config from `/data/config.json`, and creates it from `/data/config.json.example` when the mounted data directory has none yet.
+
+When the app saves a new config, it atomically rewrites `/data/config.json` by writing a temporary file inside `/data` and renaming it over `/data/config.json`. Renaming inside a directory mount is supported, so this does not hit `EBUSY` (a rename onto a single-file bind mount would).
+
+The `CONFIG` environment variable overrides the config file entirely, so the file is not read at all when it is set, and it must not be set when the UI is meant to manage the config.
+
+The config is currently read once, in the app constructor at startup, so when the UI saves a new config a restart is required until the loader re-reads the config per run. Re-reading the config per run is a documented follow-up, and is out of scope.
 
 There are two methods for specifying the config options:
 
 ### Configure via `config.json` file
 
-1. Next to your `docker-compose.yml` file, create a `data` directory, and put a copy of [config.json](https://github.com/alangrainger/immich-person-to-album/blob/main/data/config.json.example) in it as `config.json`.
+1. Next to your `docker-compose.yml` file, put a copy of [config.json](https://github.com/alangrainger/immich-person-to-album/blob/main/data/config.json.example) into the mounted data directory as `config.json` (for example, `./data/config.json`).
 2. Edit the `config.json` file as required.
 3. Restart the `immich-person-to-album` container so that it reads the new config.
 
