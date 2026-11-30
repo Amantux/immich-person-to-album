@@ -4,14 +4,13 @@ import { AlbumResponseDto, PersonResponseDto, PeopleResponseDto } from '@immich/
 import cron from 'node-cron'
 import http from 'http'
 import path from 'path'
-import { existsSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs'
 import { Link, LinkConfig, Logic } from './types'
 
 let pta: PersonToAlbum
 
 const PORT = Number(process.env.PORT) || 3000
 const STATIC_DIR = path.resolve(process.cwd(), 'static')
-const CONFIG_FILE = path.resolve('../data/config.json')
 
 const MIME_TYPES: { [extension: string]: string } = {
   '.html': 'text/html',
@@ -102,11 +101,13 @@ function listLinks (): Link[] {
 }
 
 function writeConfig () {
-  try {
-    writeFileSync(CONFIG_FILE, JSON.stringify(pta.config, null, 2))
-  } catch (e) {
-    console.log(e)
-  }
+  // The CONFIG env var overrides the file, so a save could never take effect: refuse it
+  if (process.env.CONFIG) throw new Error('CONFIG is set, so the config file is not used: unset CONFIG to manage links here')
+  // Write where the app reads (/data/config.json), atomically: a temp file in /data renamed over it
+  const target = pta.configFile
+  const temp = target + '.tmp-' + process.pid
+  writeFileSync(temp, JSON.stringify(pta.config, null, 2))
+  renameSync(temp, target)
 }
 
 async function saveLink (body: { albumId?: string, personIds?: string[], logic?: Logic, description?: string, excludePersonIds?: string[], noOtherPeople?: boolean, removeUnmatched?: boolean }) {
@@ -157,7 +158,7 @@ async function saveLink (body: { albumId?: string, personIds?: string[], logic?:
   }
 
   writeConfig()
-  return { status: 'ok', link }
+  return { status: 'written', link }
 }
 
 async function main () {
