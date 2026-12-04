@@ -73,9 +73,48 @@ Alternatively, you can add the configuration inline in your `docker-compose.yml`
         }
 ```
 
-### Add the service to an existing Immich compose network
+### Add the service to an existing Immich compose file
 
-If you already run Immich with docker compose, add this service to the same network as your Immich server instead of using the standalone compose file above. For example, if your Immich service is called `immich` and uses a network of that name:
+If you run Immich with its standard `docker-compose.yml`, add this service under the existing `services:` key, next to `immich-server`:
+
+```yaml
+services:
+  # ... your existing Immich services (immich-server, redis, database, etc.) ...
+
+  immich-person-to-album:
+    image: ghcr.io/amantux/immich-person-to-album:latest
+    container_name: immich-person-to-album
+    restart: always
+    depends_on:
+      immich-server:
+        condition: service_healthy
+    volumes:
+      - ./person-to-album-data:/data
+```
+
+Then:
+
+1. Create a `person-to-album-data` directory next to your compose file.
+2. Put a `config.json` in it, based on [config.json.example](https://github.com/Amantux/immich-person-to-album/blob/main/data/config.json.example). Set `immichServer` to the Immich service name and its internal port:
+
+   ```json
+   "immichServer": "http://immich-server:2283"
+   ```
+
+3. Start it and check the log:
+
+   ```bash
+   docker compose up -d immich-person-to-album
+   docker compose logs -f immich-person-to-album
+   ```
+
+Services in the same compose file share a network, so no `networks:` entry is needed.
+
+The web UI listens on port 3000 and has no login. To use it, add `ports: ["127.0.0.1:3000:3000"]` to the service, which makes it reachable only from the Docker host. To save changes from the UI, the container user (UID 1000) needs write access to `person-to-album-data`.
+
+#### Using a separate compose file
+
+To keep this service in its own compose file, join Immich's network instead. Immich's standard compose project is named `immich`, so its default network is `immich_default`:
 
 ```yaml
 services:
@@ -89,10 +128,11 @@ services:
 
 networks:
   immich:
+    name: immich_default
     external: true
 ```
 
-The `immich` network must already exist (for example, created by your Immich compose project). Point the `immichServer` in your config, or the `immichServer` in the inline `CONFIG`, at the Immich service on that network, for example `http://immich:2283`.
+Use `http://immich-server:2283` as `immichServer` here too.
 
 ### Config overrides
 
