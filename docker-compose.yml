@@ -3,5 +3,12 @@ services:
     image: ghcr.io/amantux/immich-person-to-album:latest
     container_name: immich-person-to-album
     restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      UI_PASSWORD: ${UI_PASSWORD:?Set UI_PASSWORD in a .env file}
     volumes:
-      - ./data:/data
+      - person-to-album-data:/data
+
+volumes:
+  person-to-album-data:

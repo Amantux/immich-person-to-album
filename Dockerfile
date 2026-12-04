@@ -10,6 +10,9 @@ RUN npm ci \
 
 FROM node:lts-alpine AS runner
 
+# Config directory, writable by the app user. A new named volume copies this ownership.
+RUN mkdir /data && chown node:node /data
+
 USER node
 WORKDIR /app
 COPY --from=builder --chown=node:node app/ ./

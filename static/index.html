@@ -3,7 +3,6 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="description" content="See the faces of the people you want in an album, and choose the album to add their photos to." />
   <title>Immich Person to Album</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -15,36 +14,76 @@
     </div>
   </header>
   <main class="container">
-    <section class="panel" aria-labelledby="faces-heading">
+    <p id="message" class="status" role="status" hidden></p>
+
+    <section class="panel">
       <div class="panel-heading">
-        <h2 id="faces-heading">People</h2>
-        <p class="panel-subtitle">The faces in your photos, with the names that Immich has given them.</p>
+        <h2>1. Immich server</h2>
+        <p class="panel-subtitle">The address this container uses to reach Immich, for example http://immich-server:2283</p>
       </div>
-      <ul id="faces" class="face-grid" aria-label="People"></ul>
-      <p id="faces-status" class="status" role="status" hidden></p>
-    </section>
-    <section class="panel" aria-labelledby="album-heading">
-      <div class="panel-heading">
-        <h2 id="album-heading">Album</h2>
-        <p class="panel-subtitle">Choose the album that the photos of these people are added to.</p>
-      </div>
-      <form id="album-form" class="album-form">
-        <div class="field">
-          <label for="album">Album</label>
-          <select id="album" name="album" required></select>
-          <p class="field-hint">The album that new photos of these people are added to.</p>
-        </div>
-        <button type="submit" id="save-album">Save album</button>
+      <form id="settings-form" class="row">
+        <label class="field">Address<input id="server" type="url" required placeholder="http://immich-server:2283" /></label>
+        <label class="field">Schedule (cron)<input id="schedule" required /></label>
+        <button type="button" id="test-server" class="secondary">Test connection</button>
+        <button type="submit">Save</button>
       </form>
-      <p id="album-current" class="album-current" hidden></p>
-      <p id="album-status" class="status" role="status" hidden></p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading">
+        <h2>2. API keys</h2>
+        <p class="panel-subtitle">One per Immich user. Permissions: asset.read, albumAsset.create, album.read, person.read. Add albumAsset.delete and user.read to remove unmatched photos.</p>
+      </div>
+      <ul id="users" class="list"></ul>
+      <form id="user-form" class="row">
+        <label class="field">Name<input id="user-name" placeholder="Alex" /></label>
+        <label class="field">API key<input id="user-key" type="password" autocomplete="off" required /></label>
+        <button type="button" id="test-key" class="secondary">Test key</button>
+        <button type="submit">Add key</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading">
+        <h2>3. Rules</h2>
+        <p class="panel-subtitle">Which people go into which album.</p>
+      </div>
+      <label class="field">Rules for<select id="user-select"></select></label>
+      <ul id="rules" class="list"></ul>
+      <button type="button" id="new-rule">Add rule</button>
+
+      <form id="rule-form" hidden>
+        <h3 id="rule-title"></h3>
+        <div class="row">
+          <label class="field">Description<input id="description" /></label>
+          <label class="field">Album<select id="album" required></select></label>
+        </div>
+        <p class="panel-subtitle">Click a face to include it, again to exclude it, and again to clear it.</p>
+        <label class="field">Find a person<input id="filter" type="search" /></label>
+        <ul id="faces" class="face-grid"></ul>
+        <label class="field">When several people are included<select id="logic">
+          <option value="OR">Photos with any of them (OR)</option>
+          <option value="AND">Only photos with all of them together (AND)</option>
+        </select></label>
+        <label class="check"><input id="no-others" type="checkbox" /> Only photos with no other named people</label>
+        <label class="check"><input id="remove-unmatched" type="checkbox" /> Remove my photos from the album when they match no rule, including ones added by hand</label>
+        <div class="row">
+          <button type="submit">Save rule</button>
+          <button type="button" id="cancel-rule" class="secondary">Cancel</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="panel-heading">
+        <h2>4. Sync</h2>
+        <p class="panel-subtitle">Saved changes are used from the next sync.</p>
+      </div>
+      <button type="button" id="sync">Sync now</button>
+      <p id="sync-status"></p>
+      <ul id="sync-errors"></ul>
     </section>
   </main>
-  <footer class="site-footer">
-    <div class="container">
-      <p>Photos are added to the album on the schedule configured in the app.</p>
-    </div>
-  </footer>
   <script src="/app.js"></script>
 </body>
 </html>

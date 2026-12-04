@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import http from 'http'
@@ -24,6 +24,8 @@ const mockedRemoveAssetFromAlbum = vi.mocked(removeAssetFromAlbum)
 const mockedSearchAssets = vi.mocked(searchAssets)
 
 const ORIGINAL_CWD = process.cwd()
+
+const PASSWORD = 'test-only-password'
 
 const ALICE_ID = 'person-alice'
 const BOB_ID = 'person-bob'
@@ -119,13 +121,18 @@ describe('HTTP API', () => {
     writeFileSync(join(staticDir, 'static', 'index.html'), '<html><body>PTA UI</body></html>')
     writeFileSync(join(staticDir, 'static', 'app.js'), 'console.log(1)')
     process.chdir(staticDir)
+    process.env.UI_PASSWORD = PASSWORD
+    process.env.CONFIG_DIR = join(staticDir, 'data')
     const appModule = await import('./index')
     server = appModule.server
   })
 
   afterAll(() => {
-    rmSync(staticDir, { recursive: true, force: true })
+    // Leave the temp dir before removing it, as Windows cannot remove the working directory
     process.chdir(ORIGINAL_CWD)
+    rmSync(staticDir, { recursive: true, force: true })
+    delete process.env.UI_PASSWORD
+    delete process.env.CONFIG_DIR
   })
 
   describe('GET /health', () => {
@@ -138,25 +145,80 @@ describe('HTTP API', () => {
 
   describe('static web UI', () => {
     it('serves the web UI at / with a 200', async () => {
-      const res = await request(server).get('/').expect(200)
+      const res = await request(server).get('/').auth('any', PASSWORD).expect(200)
       expect(res.headers['content-type']).toMatch(/text\/html/)
       expect(res.text).toContain('PTA UI')
     })
 
     it('serves the app javascript at /app.js with a 200', async () => {
-      const res = await request(server).get('/app.js').expect(200)
+      const res = await request(server).get('/app.js').auth('any', PASSWORD).expect(200)
       expect(res.headers['content-type']).toMatch(/text\/javascript/)
       expect(res.text).toContain('console.log')
     })
 
     it('returns a not_found error for an unknown path', async () => {
-      const res = await request(server).get('/not-a-route').expect(404)
+      const res = await request(server).get('/not-a-route').auth('any', PASSWORD).expect(404)
       expect(res.body).toEqual({ status: 'not_found', path: '/not-a-route' })
     })
 
     it('returns a forbidden error for a path that escapes the static dir', async () => {
-      const res = await request(server).get('/%2e%2e%2f%2e%2e%2fetc%2fpasswd').expect(403)
+      const res = await request(server).get('/%2e%2e%2f%2e%2e%2fetc%2fpasswd').auth('any', PASSWORD).expect(403)
       expect(res.body).toEqual({ status: 'forbidden' })
+    })
+  })
+
+  describe('password', () => {
+    it('asks for the password on the page and the API, but not on /health', async () => {
+      await request(server).get('/').expect(401)
+      await request(server).get('/api/state').expect(401)
+      await request(server).get('/api/state').auth('any', 'wrong').expect(401)
+      await request(server).get('/health').expect(200)
+    })
+
+    it('turns the page off when no password is set', async () => {
+      delete process.env.UI_PASSWORD
+      await request(server).get('/api/state').expect(503)
+      process.env.UI_PASSWORD = PASSWORD
+    })
+  })
+
+  describe('setup API', () => {
+    const send = (method: 'post' | 'put' | 'delete', url: string, body: object = {}) =>
+      request(server)[method](url).auth('any', PASSWORD).set('X-Requested-With', 'person-to-album').send(body)
+    const key = 'test-api-key-1234'
+
+    it('rejects a change without the X-Requested-With header', async () => {
+      await request(server).post('/api/users').auth('any', PASSWORD).send({ apiKey: key }).expect(403)
+    })
+
+    it('sets up a new install without ever returning the API key', async () => {
+      const empty = await request(server).get('/api/state').auth('any', PASSWORD).expect(200)
+      expect(empty.body.users).toEqual([])
+
+      await send('put', '/api/settings', { immichServer: 'not a url', schedule: '*/5 * * * *' }).expect(400)
+      await send('put', '/api/settings', { immichServer: 'http://immich:2283/', schedule: 'never' }).expect(400)
+      await send('put', '/api/settings', { immichServer: 'http://immich:2283/', schedule: '*/5 * * * *' }).expect(200)
+      await send('post', '/api/users', { name: 'Alex', apiKey: key }).expect(200)
+      await send('post', '/api/users/0/links', { albumId: 'album', personIds: ['a', 'b'] }).expect(400)
+      const res = await send('post', '/api/users/0/links', { albumId: 'album', personIds: ['a', 'b'], logic: 'AND' }).expect(200)
+
+      expect(res.body.immichServer).toBe('http://immich:2283')
+      expect(res.body.users[0].links).toHaveLength(1)
+      expect(JSON.stringify(res.body)).not.toContain(key)
+      const file = () => JSON.parse(readFileSync(join(staticDir, 'data', 'config.json'), 'utf8'))
+      expect(file().users[0].apiKey).toBe(key)
+
+      await send('put', '/api/users/0', { name: 'Renamed', apiKey: '' }).expect(200)
+      expect(file().users[0].apiKey).toBe(key)
+      await send('delete', '/api/users/0/links/0').expect(200)
+      expect(file().users[0].personLinks).toEqual([])
+      await send('delete', '/api/users/5').expect(404)
+    })
+
+    it('is read-only when CONFIG is set', async () => {
+      process.env.CONFIG = '{}'
+      await send('post', '/api/users', { apiKey: key }).expect(409)
+      delete process.env.CONFIG
     })
   })
 

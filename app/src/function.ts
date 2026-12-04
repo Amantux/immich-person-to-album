@@ -10,51 +10,64 @@ import {
   searchAssets
 } from '@immich/sdk'
 import { copyFileSync, existsSync, readFileSync } from 'fs'
+import path from 'path'
 
 /** Maximum number of assets in one search page, and in one add-to-album request */
 const PAGE_SIZE = 1000
 
-/**
- * The config file that the app reads at startup, from the mounted data directory
- */
-const CONFIG_FILE = '/data/config.json'
-/**
- * The example config file, which becomes the config file when the data directory has none yet
- */
-const EXAMPLE_CONFIG_FILE = '/data/config.json.example'
+/** The mounted data directory that holds config.json (and optionally config.json.example) */
+const configDir = () => process.env.CONFIG_DIR || '/data'
+
+export const DEFAULT_SCHEDULE = '*/30 * * * *'
+
+function emptyConfig (): Config {
+  return { immichServer: '', schedule: DEFAULT_SCHEDULE, users: [] }
+}
 
 export class PersonToAlbum {
-  config: Config
+  config: Config = emptyConfig()
+  /** Set when an existing config could not be read, so that it is never overwritten */
+  loadError?: string
   configFile: string
   exampleConfigFile: string
 
-  constructor (configFile: string = CONFIG_FILE, exampleConfigFile: string = EXAMPLE_CONFIG_FILE) {
+  constructor (configFile: string = path.join(configDir(), 'config.json'), exampleConfigFile: string = path.join(configDir(), 'config.json.example')) {
     this.configFile = configFile
     this.exampleConfigFile = exampleConfigFile
     this.initConfig()
   }
 
   /**
-   * Read the config file from the mounted data directory at startup, or parse the CONFIG env value
-   * to get the configuration. When the config file is absent it is created from the example.
+   * Read the config from the CONFIG env value, or from the config file. A new install has no file:
+   * it starts empty (or from the example, if there is one) and is set up in the web page.
+   * On a read error the previous config is kept.
    */
   initConfig () {
     try {
+      let json: string
       if (process.env.CONFIG) {
         // The CONFIG env var fully overrides the file, so the file is not read at all
-        // Attempt to parse docker-compose config string into JSON (if specified)
-        this.config = JSON.parse(process.env.CONFIG)
-        return
+        json = process.env.CONFIG
+      } else {
+        if (!existsSync(this.configFile)) {
+          if (!existsSync(this.exampleConfigFile)) {
+            this.loadError = undefined
+            return
+          }
+          copyFileSync(this.exampleConfigFile, this.configFile)
+        }
+        json = readFileSync(this.configFile, 'utf8')
       }
-      if (!existsSync(this.configFile)) {
-        // Create the config file from the example when the mounted data directory has none yet
-        copyFileSync(this.exampleConfigFile, this.configFile)
-      }
-      const configJson = JSON.parse(readFileSync(this.configFile, 'utf8'))
-      if (typeof configJson === 'object') this.config = configJson
+      const parsed = JSON.parse(json)
+      if (!parsed || typeof parsed !== 'object') throw new Error('The config is not a JSON object')
+      const users = Array.isArray(parsed.users) ? parsed.users : []
+      for (const user of users) user.personLinks = user.personLinks ?? []
+      this.config = { ...parsed, immichServer: parsed.immichServer ?? '', schedule: parsed.schedule || DEFAULT_SCHEDULE, users }
+      this.loadError = undefined
     } catch (e) {
       console.log(e)
       console.log('Unable to parse config file.')
+      this.loadError = 'Unable to read the config: ' + (e as Error).message
     }
   }
 

@@ -1,191 +1,242 @@
-const facesEl = document.querySelector('#faces')
-const facesStatusEl = document.querySelector('#faces-status')
-const albumForm = document.querySelector('#album-form')
-const albumSelect = document.querySelector('#album')
-const albumStatusEl = document.querySelector('#album-status')
-const albumCurrentEl = document.querySelector('#album-current')
+const $ = id => document.getElementById(id)
 
+let state = { users: [], sync: { errors: [] } }
+let userIndex = 0
 let people = []
 let albums = []
-let links = []
-let selectedPersonId = null
-let selectedLink = null
+let editing = null // index of the rule being edited, or -1 for a new rule
+let included = new Set()
+let excluded = new Set()
 
-function setStatus (element, message) {
-  if (!message) {
-    element.hidden = true
-    element.textContent = ''
-    return
-  }
-  element.hidden = false
-  element.textContent = message
+function el (tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props)
+  node.append(...children)
+  return node
 }
 
-function getJson (url) {
-  return fetch(url).then(async response => {
-    if (!response.ok) throw new Error('Request failed with status ' + response.status)
-    return response.json()
+function button (label, onClick, className = 'secondary') {
+  return el('button', { type: 'button', className, onclick: onClick }, label)
+}
+
+function say (message, isError) {
+  const box = $('message')
+  box.hidden = !message
+  box.textContent = message || ''
+  box.classList.toggle('error', !!isError)
+  if (message) box.scrollIntoView({ block: 'nearest' })
+}
+
+async function api (method, url, body) {
+  const response = await fetch('/api/' + url, {
+    method,
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'person-to-album' },
+    body: body && JSON.stringify(body)
   })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(data.error || 'Request failed with status ' + response.status)
+  return data
 }
 
-function personLabel (person) {
-  const name = person && person.name ? String(person.name).trim() : ''
-  return name || 'Unnamed person'
-}
-
-function initialsFor (person) {
-  const parts = personLabel(person).split(/\s+/).filter(Boolean)
-  if (!parts.length) return '?'
-  const initial = (parts[0][0] || '?').toUpperCase()
-  const second = parts.length > 1 ? (parts[1][0] || '').toUpperCase() : ''
-  return initial + second
-}
-
-function findLinkForPerson (personId) {
-  return links.find(link => (link.personIds || []).includes(personId)) || null
-}
-
-function selectPerson (personId) {
-  selectedPersonId = personId
-  selectedLink = findLinkForPerson(personId)
-  renderFaces()
-  if (selectedLink && selectedLink.albumId) {
-    albumSelect.value = selectedLink.albumId
-  } else {
-    albumSelect.value = ''
+/** Run an action and show its result or error */
+async function attempt (action, success) {
+  say('')
+  try {
+    await action()
+    if (success) say(success)
+  } catch (error) {
+    say(error.message, true)
   }
+}
+
+const userName = (user, i) => user.name || 'User ' + (i + 1)
+
+function render () {
+  userIndex = Math.min(userIndex, Math.max(state.users.length - 1, 0))
+
+  $('users').replaceChildren(...state.users.map((user, i) => el('li', {},
+    el('span', {}, `${userName(user, i)} (key ${user.keyHint})`),
+    button('Test', () => attempt(() => api('POST', 'test', { user: i }), 'The key works.')),
+    button('Replace key', () => {
+      const apiKey = prompt('New API key for ' + userName(user, i))
+      if (apiKey) attempt(async () => update(await api('PUT', 'users/' + i, { name: user.name, apiKey })), 'Key replaced.')
+    }),
+    button('Delete', () => {
+      if (!confirm(`Delete ${userName(user, i)} and its rules?`)) return
+      attempt(async () => {
+        closeRule()
+        update(await api('DELETE', 'users/' + i))
+        await loadLibrary()
+      }, 'Deleted.')
+    }, 'danger')
+  )))
+
+  $('user-select').replaceChildren(...state.users.map((user, i) => el('option', { value: i }, userName(user, i))))
+  $('user-select').value = userIndex
+  renderRules()
+
+  const { sync } = state
+  $('sync-status').textContent = sync.running ? 'Syncing…' : sync.lastFinished ? 'Last sync finished ' + new Date(sync.lastFinished).toLocaleString() : 'No sync has finished yet.'
+  $('sync-errors').replaceChildren(...sync.errors.map(x => el('li', {}, x)))
+
+  for (const control of document.querySelectorAll('#settings-form button[type=submit], #user-form button[type=submit], #users button:not(:first-of-type), #rules button, #new-rule, #rule-form button[type=submit]')) {
+    control.disabled = !!state.readOnly
+  }
+  $('new-rule').disabled = !!state.readOnly || !state.users.length
+}
+
+const albumName = id => albums.find(x => x.id === id)?.name || id
+const personName = id => people.find(x => x.id === id)?.name || 'Unnamed ' + id.slice(0, 8)
+
+function renderRules () {
+  const links = state.users[userIndex]?.links || []
+  $('rules').replaceChildren(...links.map((link, i) => {
+    const who = link.personIds.map(personName).join(link.logic === 'AND' ? ' and ' : ' or ')
+    const not = (link.excludePersonIds || []).map(personName)
+    return el('li', {},
+      el('span', {}, `${link.description ? link.description + ': ' : ''}${who}${not.length ? ', excluding ' + not.join(', ') : ''} → ${albumName(link.albumId)}`),
+      button('Edit', () => openRule(i)),
+      button('Delete', () => {
+        if (!confirm('Delete this rule? Photos already in the album stay there.')) return
+        attempt(async () => {
+          closeRule()
+          update(await api('DELETE', `users/${userIndex}/links/${i}`))
+        }, 'Rule deleted.')
+      }, 'danger'))
+  }))
+  if (!links.length) $('rules').append(el('li', {}, state.users.length ? 'No rules yet.' : 'Add an API key first.'))
+}
+
+function update (next) {
+  state = next
+  render()
+}
+
+/** The people and albums of the selected user */
+async function loadLibrary () {
+  people = []
+  albums = []
+  if (state.users.length && state.immichServer) {
+    [{ people }, { albums }] = await Promise.all([api('GET', `users/${userIndex}/people`), api('GET', `users/${userIndex}/albums`)])
+    people.sort((a, b) => (!a.name - !b.name) || a.name.localeCompare(b.name))
+  }
+  render()
 }
 
 function renderFaces () {
-  facesEl.innerHTML = ''
-  if (!people.length) {
-    const empty = document.createElement('li')
-    empty.className = 'face-item'
-    const emptyMessage = document.createElement('p')
-    emptyMessage.className = 'empty'
-    emptyMessage.textContent = 'No people were found in the photos.'
-    empty.appendChild(emptyMessage)
-    facesEl.appendChild(empty)
-    setStatus(facesStatusEl, '')
-    return
-  }
-  for (const person of people) {
-    const item = document.createElement('li')
-    item.className = 'face-item'
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'face'
-    button.dataset.personId = person.id
-    button.setAttribute('aria-pressed', selectedPersonId === person.id ? 'true' : 'false')
-    const thumb = document.createElement('span')
-    thumb.className = 'face-thumb'
-    const thumbnailPath = person.thumbnailPath || ''
-    if (thumbnailPath) {
-      const img = document.createElement('img')
-      img.src = thumbnailPath
-      img.alt = 'Face of ' + personLabel(person)
-      img.loading = 'lazy'
-      thumb.appendChild(img)
-    } else {
-      const initials = document.createElement('span')
-      initials.className = 'face-initials'
-      initials.textContent = initialsFor(person)
-      thumb.appendChild(initials)
+  const filter = $('filter').value.toLowerCase()
+  // Keep the people of the rule visible even when Immich does not list them
+  const unlisted = [...included, ...excluded].filter(id => !people.some(x => x.id === id)).map(id => ({ id, name: '' }))
+  const shown = [...unlisted, ...people].filter(x => personName(x.id).toLowerCase().includes(filter))
+  $('faces').replaceChildren(...shown.map(person => {
+    const mode = () => included.has(person.id) ? 'include' : excluded.has(person.id) ? 'exclude' : ''
+    const label = el('span', { className: 'face-mode' })
+    const face = el('button', { type: 'button', className: 'face' },
+      el('img', { className: 'face-thumb', alt: '', loading: 'lazy', src: `/api/users/${userIndex}/people/${encodeURIComponent(person.id)}/thumbnail` }),
+      el('span', { className: 'face-name' }, personName(person.id)),
+      label)
+    const paint = () => {
+      face.dataset.mode = mode()
+      label.textContent = mode() === 'include' ? '✓ Included' : mode() === 'exclude' ? '✕ Excluded' : ''
     }
-    const name = document.createElement('p')
-    name.className = 'face-name'
-    name.textContent = personLabel(person)
-    button.appendChild(thumb)
-    button.appendChild(name)
-    button.addEventListener('click', () => selectPerson(person.id))
-    item.appendChild(button)
-    facesEl.appendChild(item)
-  }
-  setStatus(facesStatusEl, people.length ? '' : 'No people were found in the photos.')
-}
-
-function renderAlbums () {
-  albumSelect.innerHTML = ''
-  const current = selectedLink && selectedLink.albumId ? selectedLink.albumId : ''
-  for (const album of albums) {
-    const option = document.createElement('option')
-    option.value = album.id
-    option.textContent = album.albumName || 'Untitled album'
-    if (album.id === current) option.selected = true
-    albumSelect.appendChild(option)
-  }
-  if (!albums.length) {
-    const option = document.createElement('option')
-    option.value = ''
-    option.textContent = 'No albums were found.'
-    option.disabled = true
-    option.selected = true
-    albumSelect.appendChild(option)
-  }
-  albumSelect.required = albums.length > 0
-  if (albumCurrentEl) {
-    const currentAlbum = albums.find(album => album.id === current) || null
-    albumCurrentEl.hidden = !current
-    albumCurrentEl.textContent = current && currentAlbum
-      ? 'Currently syncing to "' + (currentAlbum.albumName || 'Untitled album') + '".'
-      : 'No album has been selected yet.'
-  }
-}
-
-async function refresh () {
-  try {
-    const [peopleData, albumsData, linksData] = await Promise.all([
-      getJson('/api/people'),
-      getJson('/api/albums'),
-      getJson('/api/links')
-    ])
-    people = peopleData.people || []
-    albums = albumsData.albums || []
-    links = linksData.links || []
-    if (selectedPersonId === null) {
-      const firstPerson = people.find(person => findLinkForPerson(person.id))
-      if (firstPerson) selectPerson(firstPerson.id)
-      else renderFaces()
-    } else {
-      renderFaces()
+    face.onclick = () => {
+      if (included.delete(person.id)) excluded.add(person.id)
+      else if (!excluded.delete(person.id)) included.add(person.id)
+      paint()
     }
-    renderAlbums()
-    setStatus(facesStatusEl, people.length ? '' : 'No people were found in the photos.')
-  } catch (error) {
-    setStatus(facesStatusEl, 'Could not load the people: ' + (error && error.message ? error.message : 'unknown error'))
-  }
+    paint()
+    return el('li', {}, face)
+  }))
+  if (!shown.length) $('faces').append(el('li', {}, 'No people found.'))
 }
 
-albumForm.addEventListener('submit', async (event) => {
+function openRule (index) {
+  attempt(async () => {
+    await loadLibrary()
+    const link = state.users[userIndex].links[index] || {}
+    editing = index
+    included = new Set(link.personIds || [])
+    excluded = new Set(link.excludePersonIds || [])
+    $('rule-title').textContent = index < 0 ? 'New rule' : 'Edit rule'
+    $('description').value = link.description || ''
+    const options = albums.map(x => el('option', { value: x.id }, x.name || 'Untitled album'))
+    if (link.albumId && !albums.some(x => x.id === link.albumId)) options.push(el('option', { value: link.albumId }, link.albumId))
+    $('album').replaceChildren(el('option', { value: '' }, albums.length ? 'Choose an album' : 'No albums found: create one in Immich'), ...options)
+    $('album').value = link.albumId || ''
+    $('logic').value = link.logic || 'OR'
+    $('no-others').checked = !!link.noOtherPeople
+    $('remove-unmatched').checked = !!link.removeUnmatched
+    $('filter').value = ''
+    renderFaces()
+    $('rule-form').hidden = false
+  })
+}
+
+function closeRule () {
+  editing = null
+  $('rule-form').hidden = true
+}
+
+$('settings-form').onsubmit = event => {
   event.preventDefault()
-  const albumId = albumSelect.value
-  const personId = selectedPersonId
-  if (!albumId) {
-    setStatus(albumStatusEl, 'Choose an album before saving.')
-    return
-  }
-  setStatus(albumStatusEl, 'Saving album…')
-  try {
-    const response = await fetch('/api/links', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ albumId, personIds: personId ? [personId] : [], logic: selectedLink ? selectedLink.logic : 'OR' })
-    })
-    if (!response.ok) throw new Error('Save failed with status ' + response.status)
-    if (selectedLink) {
-      selectedLink.albumId = albumId
-    } else {
-      selectedLink = { albumId, personIds: personId ? [personId] : [], logic: 'OR' }
-    }
-    setStatus(albumStatusEl, 'Saved. The sync will add the matching photos to the album.')
-    renderAlbums()
-  } catch (error) {
-    setStatus(albumStatusEl, 'Could not save the album: ' + (error && error.message ? error.message : 'unknown error'))
-  }
-})
+  attempt(async () => {
+    update(await api('PUT', 'settings', { immichServer: $('server').value, schedule: $('schedule').value }))
+    await loadLibrary()
+  }, 'Server settings saved.')
+}
+$('test-server').onclick = () => attempt(() => api('POST', 'test', { immichServer: $('server').value }), 'Immich is reachable.')
+$('test-key').onclick = () => attempt(() => api('POST', 'test', { immichServer: $('server').value, apiKey: $('user-key').value }), 'Connected, and the key can read people and albums.')
+$('user-form').onsubmit = event => {
+  event.preventDefault()
+  attempt(async () => {
+    update(await api('POST', 'users', { name: $('user-name').value, apiKey: $('user-key').value }))
+    $('user-form').reset()
+    closeRule()
+    userIndex = state.users.length - 1
+    await loadLibrary()
+  }, 'API key added.')
+}
+$('user-select').onchange = () => {
+  userIndex = Number($('user-select').value)
+  closeRule()
+  attempt(loadLibrary)
+}
+$('new-rule').onclick = () => openRule(-1)
+$('cancel-rule').onclick = closeRule
+$('filter').oninput = renderFaces
+$('rule-form').onsubmit = event => {
+  event.preventDefault()
+  if (!included.size) return say('Include at least one person.', true)
+  if ($('remove-unmatched').checked && !confirm('This rule removes your photos from the album when they match no rule, including photos added by hand. Save it?')) return
+  const url = `users/${userIndex}/links` + (editing < 0 ? '' : '/' + editing)
+  attempt(async () => {
+    update(await api(editing < 0 ? 'POST' : 'PUT', url, {
+      description: $('description').value,
+      albumId: $('album').value,
+      personIds: [...included],
+      excludePersonIds: [...excluded],
+      logic: $('logic').value,
+      noOtherPeople: $('no-others').checked,
+      removeUnmatched: $('remove-unmatched').checked
+    }))
+    closeRule()
+  }, 'Rule saved. Use "Sync now" to apply it straight away.')
+}
+$('sync').onclick = () => attempt(async () => update(await api('POST', 'sync')), 'Sync started.')
 
-window.addEventListener('error', (event) => {
-  setStatus(facesStatusEl, 'A page error occurred: ' + (event && event.message ? event.message : 'unknown error'))
-})
+// Refresh the sync status without touching the forms
+setInterval(async () => {
+  if (!state.sync.running) return
+  try { update(await api('GET', 'state')) } catch (e) { }
+}, 2000)
 
-refresh()
+attempt(async () => {
+  state = await api('GET', 'state')
+  $('server').value = state.immichServer
+  $('schedule').value = state.schedule
+  render()
+  if (state.loadError) say(state.loadError, true)
+  else if (state.readOnly) say('The CONFIG environment variable is set, so this page is read-only.')
+  const warning = $('message').textContent
+  await loadLibrary()
+  if (warning) say(warning, !!state.loadError)
+})

@@ -302,3 +302,116 @@ button:focus-visible {
     animation: none !important;
   }
 }
+
+/* Setup forms */
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.field {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.field input,
+.field select {
+  font: inherit;
+  font-weight: 400;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  width: 100%;
+}
+
+#rule-form .field,
+#rule-form .face-grid {
+  margin-bottom: 12px;
+}
+
+.check {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.list {
+  list-style: none;
+  padding: 0;
+}
+
+.list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.list li span {
+  flex: 1 1 240px;
+  overflow-wrap: anywhere;
+}
+
+button.secondary,
+button.danger {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+button.danger {
+  color: #b91c1c;
+  border-color: #b91c1c;
+}
+
+button.secondary:hover,
+button.danger:hover {
+  background: var(--accent-soft);
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button.face {
+  width: 100%;
+  background: var(--surface);
+  color: var(--text);
+}
+
+button.face:hover {
+  background: var(--accent-soft);
+}
+
+button.face[data-mode='include'] {
+  border: 3px solid #15803d;
+}
+
+button.face[data-mode='exclude'] {
+  border: 3px solid #b91c1c;
+}
+
+img.face-thumb {
+  object-fit: cover;
+}
+
+.face-grid {
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.status.error {
+  background: #fef2f2;
+  border-color: #b91c1c;
+}

@@ -5,6 +5,8 @@ export interface Config {
 }
 
 export interface User {
+  /** Label shown in the web page */
+  name?: string;
   apiKey: string;
   personLinks: LinkConfig[]
 }

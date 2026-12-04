@@ -16,66 +16,11 @@ albums for all your users.
 
 ## Setup
 
-Take a copy of the [docker-compose.yml](https://github.com/Amantux/immich-person-to-album/blob/main/docker-compose.yml) file.
+Everything is set up in a web page on port 3000.
 
-```yaml
-services:
-  immich-person-to-album:
-    image: ghcr.io/amantux/immich-person-to-album:latest
-    container_name: immich-person-to-album
-    restart: always
-    volumes:
-      - ./data:/data
-```
+### Add it to your Immich compose file
 
-The `volumes` entry mounts the `data` directory into the container at `/data` as a read-write directory volume, rather than bind-mounting a single `config.json` file into `/data/config.json`.
-
-The app reads its config from `/data/config.json`, and creates it from `/data/config.json.example` when the mounted data directory has none yet.
-
-When the app saves a new config, it atomically rewrites `/data/config.json` by writing a temporary file inside `/data` and renaming it over `/data/config.json`. Renaming inside a directory mount is supported, so this does not hit `EBUSY` (a rename onto a single-file bind mount would).
-
-The `CONFIG` environment variable overrides the config file entirely, so the file is not read at all when it is set, and it must not be set when the UI is meant to manage the config.
-
-The config is currently read once, in the app constructor at startup, so when the UI saves a new config a restart is required until the loader re-reads the config per run. Re-reading the config per run is a documented follow-up, and is out of scope.
-
-There are two methods for specifying the config options:
-
-### Configure via `config.json` file
-
-1. Next to your `docker-compose.yml` file, put a copy of [config.json](https://github.com/Amantux/immich-person-to-album/blob/main/data/config.json.example) into the mounted data directory as `config.json` (for example, `./data/config.json`).
-2. Edit the `config.json` file as required.
-3. Restart the `immich-person-to-album` container so that it reads the new config.
-
-### ...or via Inline configuration
-
-Alternatively, you can add the configuration inline in your `docker-compose.yml` file instead of the `volumes` section, like this:
-
-```yaml
-    environment:
-      CONFIG: |
-        {
-          "immichServer": "http://192.168.0.20:2283",
-          "schedule": "*/30 * * * *",
-          "users": [
-            {
-              "apiKey": "XXXXXXXXXX",       # Immich user's API key (read-only access)
-              "personLinks": [
-                {
-                  "description": "Joe and Anna together",
-                  "albumId": "ZZZZZZZZZZ",                    # Shared album ID
-                  "personIds": ["YYYYYYYYYY", "WWWWWWWWWW"],  # Joe's and Anna's person IDs
-                  "logic": "AND",
-                  "noOtherPeople": true
-                }
-              ]
-            }
-          ]
-        }
-```
-
-### Add the service to an existing Immich compose file
-
-If you run Immich with its standard `docker-compose.yml`, add this service under the existing `services:` key, next to `immich-server`:
+Add this to the standard Immich `docker-compose.yml`: the service under the existing `services:` key, and the volume under the existing `volumes:` key.
 
 ```yaml
 services:
@@ -88,56 +33,43 @@ services:
     depends_on:
       immich-server:
         condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      UI_PASSWORD: ${UI_PASSWORD:?Set UI_PASSWORD in .env}
     volumes:
-      - ./person-to-album-data:/data
+      - person-to-album-data:/data
+
+volumes:
+  # ... your existing Immich volumes, such as model-cache ...
+  person-to-album-data:
 ```
 
-Then:
+1. Add a line `UI_PASSWORD=<a password you choose>` to the `.env` file next to the compose file.
+2. Run `docker compose up -d immich-person-to-album`.
+3. Open `http://<docker-host>:3000`. Enter any user name and your password.
+4. Enter the Immich address (`http://immich-server:2283` in this setup) and save.
+5. Add an API key for each Immich user (see below).
+6. Add rules: pick an album, then click faces to include or exclude them.
+7. Press **Sync now**, or wait for the schedule.
 
-1. Create a `person-to-album-data` directory next to your compose file.
-2. Put a `config.json` in it, based on [config.json.example](https://github.com/Amantux/immich-person-to-album/blob/main/data/config.json.example). Set `immichServer` to the Immich service name and its internal port:
+### Standalone
 
-   ```json
-   "immichServer": "http://immich-server:2283"
-   ```
+Use the [docker-compose.yml](https://github.com/Amantux/immich-person-to-album/blob/main/docker-compose.yml) in this repository with a `.env` file holding `UI_PASSWORD`. Enter an Immich address that the container can reach, for example `http://192.168.0.20:2283`.
 
-3. Start it and check the log:
+### Security
 
-   ```bash
-   docker compose up -d immich-person-to-album
-   docker compose logs -f immich-person-to-album
-   ```
+- Without `UI_PASSWORD` the web page is turned off. Syncing still runs.
+- The page is plain HTTP. Do not expose port 3000 to the internet. Use a reverse proxy with HTTPS for remote access.
+- API keys are stored unencrypted in `/data/config.json` and are never sent back to the browser.
 
-Services in the same compose file share a network, so no `networks:` entry is needed.
+### Configuration file
 
-The web UI listens on port 3000 and has no login. To use it, add `ports: ["127.0.0.1:3000:3000"]` to the service, which makes it reachable only from the Docker host. To save changes from the UI, the container user (UID 1000) needs write access to `person-to-album-data`.
+The page saves to `/data/config.json`, which has the format of [config.json.example](https://github.com/Amantux/immich-person-to-album/blob/main/data/config.json.example). You can still edit it by hand: it is read again at each sync, and a restart picks up a new schedule or refreshes the page.
 
-#### Using a separate compose file
+If you mount a host directory instead of a named volume, UID 1000 must be able to write to it: `sudo chown -R 1000:1000 ./data`.
 
-To keep this service in its own compose file, join Immich's network instead. Immich's standard compose project is named `immich`, so its default network is `immich_default`:
-
-```yaml
-services:
-  immich-person-to-album:
-    image: ghcr.io/amantux/immich-person-to-album:latest
-    restart: always
-    networks:
-      - immich
-    volumes:
-      - ./data:/data
-
-networks:
-  immich:
-    name: immich_default
-    external: true
-```
-
-Use `http://immich-server:2283` as `immichServer` here too.
-
-### Config overrides
-
-- The `CONFIG` environment variable overrides the config file entirely, so the file is not read at all when it is set. **Do not set `CONFIG` when the UI manages the config.**
-- The config is read once, when the app is constructed at startup, so changes need a restart of the container to take effect.
+Setting the `CONFIG` environment variable to the JSON itself overrides the file and makes the page read-only.
 
 ### Person link options
 
@@ -178,9 +110,9 @@ Set `"removeUnmatched": true` on a link to keep its album in sync. This is usefu
 4. Go to API Keys
 5. Click **New API Key**
 6. Give it a name
-7. Add the permissions of `asset.read` and `albumAsset.create` (plus `albumAsset.delete` and `user.read` if you use `removeUnmatched`)
+7. Add the permissions `asset.read`, `albumAsset.create`, `album.read` and `person.read` (plus `albumAsset.delete` and `user.read` if you use `removeUnmatched`)
 8. Click **Create**
-9. Copy the new API key and put it in your config file 
+9. Copy the new API key and add it in the web page 
 
 ### Get your person and album IDs
 

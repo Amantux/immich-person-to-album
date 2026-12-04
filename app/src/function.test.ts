@@ -34,6 +34,19 @@ describe('PersonToAlbum config', () => {
     expect(pta.config).toEqual(exampleConfig)
   })
 
+  it('starts empty on a new install with no file and no example', () => {
+    rmSync(exampleConfigFile)
+    const pta = new PersonToAlbum(configFile, exampleConfigFile)
+    expect(pta.config).toEqual({ immichServer: '', schedule: '*/30 * * * *', users: [] })
+    expect(pta.loadError).toBeUndefined()
+  })
+
+  it('reports a broken config file', () => {
+    writeFileSync(configFile, '{ not json')
+    const pta = new PersonToAlbum(configFile, exampleConfigFile)
+    expect(pta.loadError).toMatch(/Unable to read/)
+  })
+
   it('reads the config file when present', () => {
     const config = { immichServer: 'http://from-file:2283', schedule: '0 * * * *', users: [] }
     writeFileSync(configFile, JSON.stringify(config, null, 2))
