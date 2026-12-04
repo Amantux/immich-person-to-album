@@ -12,16 +12,16 @@ logic (photos with any of them). You can also exclude people, or only allow phot
 You can use API keys from any number of Immich users, so the one Docker container can handle doing automatic
 albums for all your users.
 
-**Requires Immich v3.2 or later.** If you are on an older Immich server, use image tag `1.0.2`.
+**Requires Immich v3.2 or later.** If you are on an older Immich server, use the original project's image `alangrainger/immich-person-to-album:1.0.2`.
 
 ## Setup
 
-Take a copy of the [docker-compose.yml](https://github.com/alangrainger/immich-person-to-album/blob/main/docker-compose.yml) file.
+Take a copy of the [docker-compose.yml](https://github.com/Amantux/immich-person-to-album/blob/main/docker-compose.yml) file.
 
 ```yaml
 services:
   immich-person-to-album:
-    image: alangrainger/immich-person-to-album:latest
+    image: ghcr.io/amantux/immich-person-to-album:latest
     container_name: immich-person-to-album
     restart: always
     volumes:
@@ -42,7 +42,7 @@ There are two methods for specifying the config options:
 
 ### Configure via `config.json` file
 
-1. Next to your `docker-compose.yml` file, put a copy of [config.json](https://github.com/alangrainger/immich-person-to-album/blob/main/data/config.json.example) into the mounted data directory as `config.json` (for example, `./data/config.json`).
+1. Next to your `docker-compose.yml` file, put a copy of [config.json](https://github.com/Amantux/immich-person-to-album/blob/main/data/config.json.example) into the mounted data directory as `config.json` (for example, `./data/config.json`).
 2. Edit the `config.json` file as required.
 3. Restart the `immich-person-to-album` container so that it reads the new config.
 
@@ -80,7 +80,7 @@ If you already run Immich with docker compose, add this service to the same netw
 ```yaml
 services:
   immich-person-to-album:
-    image: alangrainger/immich-person-to-album:latest
+    image: ghcr.io/amantux/immich-person-to-album:latest
     restart: always
     networks:
       - immich
